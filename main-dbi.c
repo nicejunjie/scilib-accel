@@ -25,6 +25,13 @@ scilib_freplace scilib_farray[] = {
 };
 int scilib_fsize = sizeof(scilib_farray) / sizeof(scilib_farray[0]);
 
+/* ILP64 BLAS symbols: hooked only if the loaded BLAS exports them (NVPL LAPACK >= 0.4.0). */
+scilib_freplace scilib_f64array[] = {
+  INIT_F64ARRAY
+};
+int scilib_f64size = sizeof(scilib_f64array) / sizeof(scilib_f64array[0]);
+gpointer *hook64_address;
+
 char *exe_path;
 int scilib_skip_flag; 
 
@@ -63,9 +70,25 @@ void scilib_elf_init(){
 //           g_print ("ori ptr address %p\n",(scilib_farray[i].fptr));
         }
      }
-     else 
+     else
         hook_address[i] = NULL;
   }
+
+  hook64_address = malloc(scilib_f64size * sizeof(gpointer));
+  int n64 = 0;
+  for( int i=0; i< scilib_f64size; i++) {
+     hook64_address[i] = NULL;
+     if( scilib_offload_func && !in_str(scilib_f64array[i].f0, scilib_offload_func)) continue;
+     gpointer target = gum_find_function(scilib_f64array[i].f0);
+     gpointer newf = gum_find_function(scilib_f64array[i].f1);
+     if (target && newf) {
+         gum_interceptor_replace_fast(interceptor, target, newf,
+               (gpointer*)(&(scilib_f64array[i].fptr)));
+         hook64_address[i] = target;
+         n64++;
+     }
+  }
+  DEBUG1(if (n64) fprintf(stderr, "scilib: hooked %d ILP64 BLAS entry points (*_64_)\n", n64));
   gum_interceptor_end_transaction (interceptor);
 
   return;
@@ -78,6 +101,9 @@ void scilib_elf_fini(){
 
   for( int i=0; i< scilib_fsize; i++) {
     if (hook_address[i]) gum_interceptor_revert(interceptor, hook_address[i]);
+  }
+  for( int i=0; i< scilib_f64size; i++) {
+    if (hook64_address[i]) gum_interceptor_revert(interceptor, hook64_address[i]);
   }
 
   g_object_unref (interceptor);

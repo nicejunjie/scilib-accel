@@ -1,0 +1,57 @@
+# Plan: make scilib-accel robust to any LAPACK
+
+Written 2026-11-08 after measuring MuST (quick-test, 28 ranks x 2 threads, MPS on) against
+three NVPL versions with the current BLAS-level hooks:
+
+| NVPL source   | BLAS / LAPACK | MuST job total | cause                                                  |
+|---------------|---------------|----------------|--------------------------------------------------------|
+| NVHPC 25.3    | 0.4.0 / 0.3.0 | 23.1 s         | baseline; zgetrf calls public `zgemm_`/`ztrsm_`, nb=256 |
+| NVHPC 26.1    | 0.5.0 / 0.3.2 | 27.7 s         | nb=192 + recursive panel -> many sub-threshold k=24 gemms run on CPU against HBM-resident data (threshold 250 recovers to 23.2 s) |
+| NVHPC 26.9    | 0.6.0 / 0.4.0 | 32.1 s         | LAPACK core calls only `zgemm_internal_64_`/`ztrsm_internal_64_`; not hooked, whole LU on CPU |
+
+Root problem: intercepting leaf BLAS lets LAPACK choose the blocking (tuned for CPU caches) and
+exposes us to private symbol renames. Fix at two levels.
+
+## Phase 1 - LAPACK driver hooks on cuSolver (the real fix)
+
+Hook the *public* LAPACK driver symbols, which every implementation exports under the same
+name/signature, and run the whole factorization on the GPU with cuSolver:
+
+- `?getrf_`, `?getrs_`, `?gesv_`, `?getri_`  (LU family; covers MuST)
+- `?potrf_`, `?potrs_`, `?posv_`            (Cholesky family)
+- `?` = s, d, c, z. Eigensolvers/SVD are out of scope for now.
+
+Design:
+- New dir `lapack/NVIDIA/` with one file per routine family; same wrapper style as `blas/NVIDIA`
+  (`my<name>` under `-DDBI`, plain symbol otherwise), same `scilib_farray` timing slots.
+- Size gate: offload when n >= SCILIB_MATRIX_OFFLOAD_SIZE (same env var); else call original.
+- Data movement: reuse S3 path (`which_numa` + `move_numa`) on A (and B for solves), then pass
+  the host pointer straight to cuSolver (GH200 ATS). S1 path: cudaMalloc + memcpy as in BLAS.
+- `getrf`: `cusolverDnXgetrf` (64-bit API, generic in type), `ipiv` is 1-based like LAPACK;
+  `info` from device `d_info`. Workspace: cached per handle, grown on demand, never freed per call.
+- `getrs`: `cusolverDnXgetrs`. `gesv` = getrf + getrs. `getri` = getrs against identity in a
+  temp HBM buffer, then copy back (cuSolver has no getri).
+- `potrf`/`potrs`: `cusolverDnXpotrf` / `cusolverDnXpotrs`; `posv` = both.
+- Keep BLAS hooks as the fallback for everything that is not a factorization.
+- Expected: NVPL 26.9 drops from 32 s to ~23 s; 25.3 unchanged or slightly faster.
+  Results differ from gold at rounding level (different accumulation order) -> compare with tolerance.
+
+## Phase 2 - dynamic BLAS hook table (cheap insurance)
+
+In `main-dbi.c`, after loading the hook table, enumerate exported symbols of the loaded BLAS
+library (FRIDA `gum_module_enumerate_exports`) and hook anything matching
+`[sdcz](gemm|trsm)_internal(_64)?_` not already in the table. `_64_` variants get ILP64
+shim wrappers (`my?gemm64`) that narrow the `int64_t*` arguments and call the LP64 wrapper.
+This would have caught both NVPL renames automatically.
+
+## Phase 3 - validate
+
+1. `make dbi` on the node; unit-check zgetrf/zgetrs against NVPL on a random 2000x2000 system.
+2. quick-test with MPS: NVPL 25.3, 26.1, 26.9, 3 reps each; compare job total to the table above
+   and check energies against gold.out within tolerance (`grep "Total Energy"`).
+3. Record results in NOTES (append to this file).
+
+## Out of scope / later
+- `?trtri_` (no cuSolver equivalent; could be trsm against identity).
+- Eigensolvers (`?heevd_`, `?syevd_`), SVD, QR: different workspace semantics, do after LU/Cholesky proven.
+- Making `scilib-dl.so` cover the new hooks via dlsym (same wrapper code, `#ifndef DBI` symbol names).

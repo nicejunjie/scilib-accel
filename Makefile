@@ -28,7 +28,7 @@ GPUARCH=NVIDIA
 
 FRIDA_DIR := frida
 
-INCLUDE = -I. -I./blas/$(GPUARCH) -I./utils -I./$(FRIDA_DIR)
+INCLUDE = -I. -I./blas/$(GPUARCH) -I./lapack/$(GPUARCH) -I./utils -I./$(FRIDA_DIR)
 
 BLAS = -Mnvpl
 LD_FLAGS = -ldl -lrt -lresolv -lm -pthread -Wl,-z,noexecstack,--gc-sections -lnuma
@@ -49,9 +49,10 @@ FFLAGS = -O2 -mp -g -mcmodel=large #$(MEMMODEL)
 #----------------------------
 
 BLAS_SRCS = $(wildcard blas/$(GPUARCH)/*.c)
+LAPACK_SRCS = $(wildcard lapack/$(GPUARCH)/*.c)
 UTIL_SRCS = $(wildcard utils/*.c)
 UTIL_CU_SRCS = utils/gpu_migrate.cu
-COMMON_SRCS = init.c nvidia.c $(UTIL_SRCS) $(BLAS_SRCS)
+COMMON_SRCS = init.c nvidia.c $(UTIL_SRCS) $(BLAS_SRCS) $(LAPACK_SRCS)
 #COMMON_SRCS = init.c nvidia.c utils.c blas/$(GPUARCH)/sgemm.c blas/$(GPUARCH)/dgemm.c blas/$(GPUARCH)/cgemm.c blas/$(GPUARCH)/zgemm.c 
 
 UTIL_CU_OBJ = $(UTIL_CU_SRCS:.cu=.o)

@@ -1,3 +1,5 @@
+#ifndef SCILIB_FREPLACE_H
+#define SCILIB_FREPLACE_H
 
 typedef struct {
     char f0[20]; // original func
@@ -69,7 +71,15 @@ enum findex{
   cherk_internal_,
   zherk_internal_,
   cher2k_internal_,
-  zher2k_internal_
+  zher2k_internal_,
+  /* LAPACK drivers (cuSolver-backed, see lapack/NVIDIA) */
+  sgetrf, dgetrf, cgetrf, zgetrf,
+  sgetrs, dgetrs, cgetrs, zgetrs,
+  sgesv,  dgesv,  cgesv,  zgesv,
+  sgetri, dgetri, cgetri, zgetri,
+  spotrf, dpotrf, cpotrf, zpotrf,
+  spotrs, dpotrs, cpotrs, zpotrs,
+  sposv,  dposv,  cposv,  zposv
 
 };
 
@@ -134,7 +144,27 @@ enum findex{
     X("cherk_internal_", "mycherk"), \
     X("zherk_internal_", "myzherk"), \
     X("cher2k_internal_", "mycher2k"), \
-    X("zher2k_internal_", "myzher2k"),
+    X("zher2k_internal_", "myzher2k"), \
+    X("sgetrf_", "mysgetrf"), X("dgetrf_", "mydgetrf"), X("cgetrf_", "mycgetrf"), X("zgetrf_", "myzgetrf"), \
+    X("sgetrs_", "mysgetrs"), X("dgetrs_", "mydgetrs"), X("cgetrs_", "mycgetrs"), X("zgetrs_", "myzgetrs"), \
+    X("sgesv_",  "mysgesv"),  X("dgesv_",  "mydgesv"),  X("cgesv_",  "mycgesv"),  X("zgesv_",  "myzgesv"),  \
+    X("sgetri_", "mysgetri"), X("dgetri_", "mydgetri"), X("cgetri_", "mycgetri"), X("zgetri_", "myzgetri"), \
+    X("spotrf_", "myspotrf"), X("dpotrf_", "mydpotrf"), X("cpotrf_", "mycpotrf"), X("zpotrf_", "myzpotrf"), \
+    X("spotrs_", "myspotrs"), X("dpotrs_", "mydpotrs"), X("cpotrs_", "mycpotrs"), X("zpotrs_", "myzpotrs"), \
+    X("sposv_",  "mysposv"),  X("dposv_",  "mydposv"),  X("cposv_",  "mycposv"),  X("zposv_",  "myzposv"),
 
     // Add more elements as needed
 
+/* ILP64 BLAS entry points probed dynamically in main-dbi.c (NVPL LAPACK >= 0.4.0 uses *_internal_64_).
+ * Shims live in blas/NVIDIA/ilp64_shims.c and narrow the integers to the LP64 wrappers. */
+#define INIT_F64ARRAY \
+    X("sgemm_internal_64_", "mysgemm64"), X("dgemm_internal_64_", "mydgemm64"), \
+    X("cgemm_internal_64_", "mycgemm64"), X("zgemm_internal_64_", "myzgemm64"), \
+    X("strsm_internal_64_", "mystrsm64"), X("dtrsm_internal_64_", "mydtrsm64"), \
+    X("ctrsm_internal_64_", "myctrsm64"), X("ztrsm_internal_64_", "myztrsm64"), \
+    X("sgemm_64_", "mysgemm64"), X("dgemm_64_", "mydgemm64"), \
+    X("cgemm_64_", "mycgemm64"), X("zgemm_64_", "myzgemm64"), \
+    X("strsm_64_", "mystrsm64"), X("dtrsm_64_", "mydtrsm64"), \
+    X("ctrsm_64_", "myctrsm64"), X("ztrsm_64_", "myztrsm64"),
+
+#endif /* SCILIB_FREPLACE_H */
