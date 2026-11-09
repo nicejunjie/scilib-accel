@@ -78,3 +78,28 @@ Phase 1 and 2 implemented; Phase 3 run on c642-001 (GH200, MuST quick-test, 28 r
 - Not done: dl build has the LAPACK wrappers (symbol names ?getrf_ etc.) but not the ILP64 shims;
   ?trtri_, eigensolvers, QR/SVD; a true export-enumeration of *_internal* symbols (currently a
   fixed probe list in INIT_F64ARRAY).
+
+## Round 2: hybrid LU replaces cuSolver getrf (same day)
+
+Why cuSolver getrf lost ~1 s on NVPL 25.3: it is latency-bound (n=2234 complex: 8.1 ms standalone =
+~3.7 TFLOP/s) and scales badly across ranks (28 concurrent procs under MPS: 35 ms/call; ALG_1 102 ms,
+ALG_2 56 ms). The old BLAS-only path was effectively a hybrid: NVPL did the panels on each rank's
+CPU cores in parallel, and the GPU only saw big k=256 zgemm/ztrsm updates.
+
+So `?getrf` now defaults to our own hybrid blocked right-looking LU (`SCILIB_GETRF_MODE=1`):
+panel = original LAPACK `?getrf` on an (m-j) x nb strip (CPU, any LAPACK works), row swaps via
+`?laswp_` (dlsym), trailing update via this library's own `?trsm`/`?gemm` wrappers (GPU, threshold +
+S3 migration + timing for free). `SCILIB_LU_NB` sets the block (default 512). `SCILIB_GETRF_MODE=0`
+keeps the cuSolver path; `SCILIB_GETRF_ALG` selects cuSolver's algorithm for A/B.
+
+MuST quick-test, 28 x 2, MPS, 3 reps each, `SCILIB_LU_NB=512`:
+
+| NVPL source | BLAS-only hooks (main) | cuSolver getrf | hybrid getrf (default now) |
+|-------------|------------------------|----------------|----------------------------|
+| NVHPC 25.3  | 23.1 s                 | 24.2 s         | **22.86 s**                |
+| NVHPC 26.1  | 27.7 s                 | 24.3 s         | **22.52 s**                |
+| NVHPC 26.9  | 32.1 s                 | 24.2 s         | **22.60 s**                |
+
+nb=256 gave 23.4 s and nb=1024 22.9 s on 25.3, so 512 is the default. Energies match gold.out to all
+printed digits; no NaNs, no aborts. `?getrs` stays on cuSolver (A/B showed it neutral-to-positive:
+3.3 s/rank vs 3.8 s for the old ztrsm path). test_lu.c residuals unchanged (~1e-15).

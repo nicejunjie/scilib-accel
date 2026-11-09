@@ -2,7 +2,13 @@
 
 static cusolverDnParams_t params = NULL;
 cusolverDnParams_t scilib_lapack_params(void) {
-    if (!params) CUSOLVER_CHECK(cusolverDnCreateParams(&params));
+    if (!params) {
+        CUSOLVER_CHECK(cusolverDnCreateParams(&params));
+        /* SCILIB_GETRF_ALG selects cuSolver's getrf algorithm (0 default, 1, 2); diagnostic knob */
+        const char *e = getenv("SCILIB_GETRF_ALG");
+        if (e && atoi(e) > 0)
+            CUSOLVER_CHECK(cusolverDnSetAdvOptions(params, CUSOLVERDN_GETRF, (cusolverAlgMode_t)atoi(e)));
+    }
     return params;
 }
 

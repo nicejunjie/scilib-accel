@@ -1,7 +1,28 @@
 /* LU family: ?getrf_, ?getrs_, ?gesv_, ?getri_ for s/d/c/z on cuSolver (64-bit "X" API).
  * One macro instantiates all four precisions. Offload when min(m,n) >= SCILIB_MATRIX_OFFLOAD_SIZE,
  * otherwise fall through to the original LAPACK. */
+#define _GNU_SOURCE
+#include <dlfcn.h>
 #include "mylapack.h"
+
+/* BLAS wrappers of this library (threshold + S3 migration + timing come for free) */
+#ifdef DBI
+#define BLAS_WRAP(pfx, name) my##pfx##name
+#else
+#define BLAS_WRAP(pfx, name) pfx##name##_
+#endif
+#define DECL_BLAS(P) \
+void BLAS_WRAP(P,trsm)(const char*, const char*, const char*, const char*, const int*, const int*, \
+        const void*, const void*, const int*, void*, const int*); \
+void BLAS_WRAP(P,gemm)(const char*, const char*, const int*, const int*, const int*, \
+        const void*, const void*, const int*, const void*, const int*, const void*, void*, const int*);
+DECL_BLAS(s) DECL_BLAS(d) DECL_BLAS(c) DECL_BLAS(z)
+
+/* SCILIB_GETRF_MODE: 1 (default) = hybrid blocked LU: panel on CPU via the original LAPACK,
+ *   trailing update on GPU via big ?trsm/?gemm (block size SCILIB_LU_NB, default 512);
+ *   0 = cuSolver Xgetrf (fast standalone, but latency-bound and scales badly across many ranks). */
+static int getrf_mode(void) { static int m = -1; if (m < 0) { const char *e = getenv("SCILIB_GETRF_MODE"); m = e ? atoi(e) : 1; } return m; }
+static int lu_nb(void)      { static int b = -1; if (b < 0) { const char *e = getenv("SCILIB_LU_NB");      b = e ? atoi(e) : 512; if (b < 16) b = 16; } return b; }
 
 #define DEFINE_LU(P, ELEM, CUDA_T)                                                                 \
                                                                                                    \
@@ -23,6 +44,49 @@ void LAPACK_WRAP(P,getrf)(const int *m, const int *n, void *A, const int *lda, i
     }                                                                                              \
     DEBUG2(fprintf(stderr, "gpu: " LAPACK_XSTR(P) "getrf args: m=%d, n=%d, lda=%d\n", *m, *n, *lda)); \
     size_t sizeA = (size_t)(*lda) * (size_t)(*n) * ELEM;                                           \
+    static void (*laswp)(const int*, void*, const int*, const int*, const int*, const int*, const int*) = NULL; \
+    if (!laswp) laswp = dlsym(RTLD_DEFAULT, LAPACK_XSTR(P) "laswp_");                              \
+    if (!orig_f) orig_f = scilib_farray[fi].fptr;                                                  \
+    if (getrf_mode() == 1 && scilib_offload_mode != 1 && laswp && orig_f) {                        \
+        /* ---- hybrid blocked right-looking LU (same structure as reference ?getrf) ---- */       \
+        scilib_lapack_in(A, sizeA, 1);     /* S3: bring A to HBM once */                           \
+        char one_b[16] = {0}, mone_b[16] = {0};                                                    \
+        if (ELEM == 4) { *(float*)one_b = 1.0f; *(float*)mone_b = -1.0f; }                         \
+        else if (CUDA_T == CUDA_R_64F) { *(double*)one_b = 1.0; *(double*)mone_b = -1.0; }         \
+        else if (ELEM == 8) { ((float*)one_b)[0] = 1.0f; ((float*)mone_b)[0] = -1.0f; }            \
+        else { ((double*)one_b)[0] = 1.0; ((double*)mone_b)[0] = -1.0; }                           \
+        char *Ab = (char *)A; int ld = *lda, nb = lu_nb(), M = *m, N = *n, ione = 1;              \
+        *info = 0;                                                                                 \
+        for (int j = 0; j < mn; j += nb) {                                                         \
+            int jb = (mn - j < nb) ? mn - j : nb, iinfo = 0, rows = M - j;                         \
+            char *Ajj = Ab + ((size_t)j + (size_t)j * ld) * ELEM;                                  \
+            DEBUG1(t1 -= scilib_second());                                                         \
+            orig_f(&rows, &jb, Ajj, lda, ipiv + j, &iinfo);          /* CPU panel */               \
+            DEBUG1(t1 += scilib_second());                                                         \
+            if (*info == 0 && iinfo > 0) *info = iinfo + j;                                        \
+            int jend = (M < j + jb) ? M : j + jb;                                                  \
+            for (int i = j; i < jend; i++) ipiv[i] += j;                                           \
+            int k1 = j + 1, k2 = j + jb;                                                           \
+            if (j > 0) laswp(&j, Ab, lda, &k1, &k2, ipiv, &ione);   /* swaps in columns left */   \
+            if (j + jb < N) {                                                                      \
+                int ncol = N - j - jb;                                                             \
+                char *Ajr = Ab + ((size_t)(j + jb) * ld) * ELEM;                 /* A(0, j+jb) */   \
+                laswp(&ncol, Ajr, lda, &k1, &k2, ipiv, &ione);                                     \
+                char *A12 = Ab + ((size_t)j + (size_t)(j + jb) * ld) * ELEM;                       \
+                BLAS_WRAP(P,trsm)("L", "L", "N", "U", &jb, &ncol, one_b, Ajj, lda, A12, lda);      \
+                if (j + jb < M) {                                                                  \
+                    int mrow = M - j - jb;                                                         \
+                    char *A21 = Ab + ((size_t)(j + jb) + (size_t)j * ld) * ELEM;                   \
+                    char *A22 = Ab + ((size_t)(j + jb) + (size_t)(j + jb) * ld) * ELEM;            \
+                    BLAS_WRAP(P,gemm)("N", "N", &mrow, &ncol, &jb, mone_b, A21, lda, A12, lda, one_b, A22, lda); \
+                }                                                                                  \
+            }                                                                                      \
+        }                                                                                          \
+        DEBUG1(t0 += scilib_second());                                                             \
+        DEBUG3(fprintf(stderr, "gpu: single " LAPACK_XSTR(P) "getrf(hybrid) timing(s): total= %10.6f, panel= %10.6f\n", t0, t1)); \
+        DEBUG1(scilib_farray[fi].t0 += t0); DEBUG1(scilib_farray[fi].t1 += t1);                    \
+        return;                                                                                    \
+    }                                                                                              \
     void *dA = scilib_lapack_in(A, sizeA, 1);                                                      \
     int64_t *dipiv = scilib_lapack_ipiv64(mn);                                                     \
     int *dinfo = scilib_lapack_dinfo();                                                            \

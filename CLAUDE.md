@@ -172,7 +172,11 @@ slower with NVHPC 26.1/26.9 under BLAS-only hooks. The branch adds:
   `?potrf/?potrs/?posv` (s/d/c/z) on cuSolver's 64-bit `cusolverDnX*` API, same wrapper
   conventions and `scilib_farray` timing slots as the BLAS wrappers. Offload gate: n (or min(m,n))
   >= `SCILIB_MATRIX_OFFLOAD_SIZE`. Workspaces, pivots (int64 managed) and the getri identity
-  scratch are cached per process.
+  scratch are cached per process. `?getrf` defaults to a **hybrid blocked LU** (`SCILIB_GETRF_MODE=1`,
+  block `SCILIB_LU_NB`=512): CPU panel via the original LAPACK, GPU trailing update via our own
+  `?trsm`/`?gemm` wrappers. cuSolver `Xgetrf` (`SCILIB_GETRF_MODE=0`) is 8 ms standalone but
+  latency-bound and ~1 s slower on MuST with 28 ranks sharing the GPU. Result: 22.5-22.9 s on
+  NVPL 25.3/26.1/26.9 alike (was 23.1/27.7/32.1 s with BLAS-only hooks).
 - `blas/NVIDIA/ilp64_shims.c` + `INIT_F64ARRAY` in `freplace.h`: `?gemm_internal_64_` /
   `?trsm_internal_64_` (and public `_64_`) are probed at init and routed through int-narrowing shims.
 - `freplace.h` now has an include guard; `test_lu.c` is a residual check for the new wrappers.
