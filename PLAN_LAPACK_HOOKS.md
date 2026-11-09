@@ -103,3 +103,25 @@ MuST quick-test, 28 x 2, MPS, 3 reps each, `SCILIB_LU_NB=512`:
 nb=256 gave 23.4 s and nb=1024 22.9 s on 25.3, so 512 is the default. Energies match gold.out to all
 printed digits; no NaNs, no aborts. `?getrs` stays on cuSolver (A/B showed it neutral-to-positive:
 3.3 s/rank vs 3.8 s for the old ztrsm path). test_lu.c residuals unchanged (~1e-15).
+
+## Round 3: generic symbol names only
+
+User requirement: hook only public, library-independent names. Done:
+- Removed every NVPL-private `?xxx_internal_` / `?xxx_internal_64_` entry from the hook table (they were
+  only needed when the vendor LAPACK's internal BLAS calls were the offload path; the LAPACK driver
+  hooks + hybrid LU make that unnecessary). Table is now 30 public BLAS + 28 public LAPACK names.
+- `SCILIB_ILP64`: 0 (default) LP64 names; 1 = application BLAS uses 64-bit ints under the LP64 names
+  (MKL ilp64, ArmPL ilp64, -i8 builds) -> public names routed to the int-narrowing shims, routines
+  without a shim are left unhooked; 2 = `64_` suffix convention (OpenBLAS SYMBOLSUFFIX=64_, NVPL _64 API).
+  Only ?gemm/?trsm have shims so far. Verified mode 1 with libnvpl_blas_ilp64 (dgemm offloaded, correct).
+- Why ILP64 is opt-in: NVPL's LP64 LAPACK routes panel work through 64-bit entries; hooking them
+  by default cost +1.4 s on MuST with NVPL 26.9 (24.1 s vs 22.7 s).
+- Makefile now has header dependencies (changing freplace.h without rebuilding every object left stale
+  enum indices in the wrappers -> SIGBUS).
+
+MuST, generic table, defaults: NVPL 25.3 22.81 s, NVPL 26.9 22.73 s (26.1 22.67 s with the equivalent
+SCILIB_OFFLOAD_FUNC filter). test_lu.c residuals ~1e-15.
+
+Remaining limits of "works for all math libs": the ILP64 integer width must be declared via
+SCILIB_ILP64 (not detectable from symbol names); CBLAS entry points (`cblas_dgemm`) are not hooked;
+LAPACK routines without a driver hook (eigensolvers, QR, SVD, trtri) run on the CPU.

@@ -42,36 +42,6 @@ enum findex{
   zherk,
   cher2k,
   zher2k,
-  sgemm_internal_,
-  dgemm_internal_,
-  cgemm_internal_,
-  zgemm_internal_,
-  ssymm_internal_,
-  dsymm_internal_,
-  csymm_internal_,
-  zsymm_internal_,
-  ssyrk_internal_,
-  dsyrk_internal_,
-  csyrk_internal_,
-  zsyrk_internal_,
-  ssyr2k_internal_,
-  dsyr2k_internal_,
-  csyr2k_internal_,
-  zsyr2k_internal_,
-  strmm_internal_,
-  dtrmm_internal_,
-  ctrmm_internal_,
-  ztrmm_internal_,
-  strsm_internal_,
-  dtrsm_internal_,
-  ctrsm_internal_,
-  ztrsm_internal_,
-  chemm_internal_,
-  zhemm_internal_,
-  cherk_internal_,
-  zherk_internal_,
-  cher2k_internal_,
-  zher2k_internal_,
   /* LAPACK drivers (cuSolver-backed, see lapack/NVIDIA) */
   sgetrf, dgetrf, cgetrf, zgetrf,
   sgetrs, dgetrs, cgetrs, zgetrs,
@@ -115,36 +85,6 @@ enum findex{
     X("zherk_", "myzherk"), \
     X("cher2k_", "mycher2k"), \
     X("zher2k_", "myzher2k"), \
-    X("sgemm_internal_", "mysgemm"), \
-    X("dgemm_internal_", "mydgemm"), \
-    X("cgemm_internal_", "mycgemm"), \
-    X("zgemm_internal_", "myzgemm"), \
-    X("ssymm_internal_", "myssymm"), \
-    X("dsymm_internal_", "mydsymm"), \
-    X("csymm_internal_", "mycsymm"), \
-    X("zsymm_internal_", "myzsymm"), \
-    X("ssyrk_internal_", "myssyrk"), \
-    X("dsyrk_internal_", "mydsyrk"), \
-    X("csyrk_internal_", "mycsyrk"), \
-    X("zsyrk_internal_", "myzsyrk"), \
-    X("ssyr2k_internal_", "myssyr2k"), \
-    X("dsyr2k_internal_", "mydsyr2k"), \
-    X("csyr2k_internal_", "mycsyr2k"), \
-    X("zsyr2k_internal_", "myzsyr2k"), \
-    X("strmm_internal_", "mystrmm"), \
-    X("dtrmm_internal_", "mydtrmm"), \
-    X("ctrmm_internal_", "myctrmm"), \
-    X("ztrmm_internal_", "myztrmm"), \
-    X("strsm_internal_", "mystrsm"), \
-    X("dtrsm_internal_", "mydtrsm"), \
-    X("ctrsm_internal_", "myctrsm"), \
-    X("ztrsm_internal_", "myztrsm"), \
-    X("chemm_internal_", "mychemm"), \
-    X("zhemm_internal_", "myzhemm"), \
-    X("cherk_internal_", "mycherk"), \
-    X("zherk_internal_", "myzherk"), \
-    X("cher2k_internal_", "mycher2k"), \
-    X("zher2k_internal_", "myzher2k"), \
     X("sgetrf_", "mysgetrf"), X("dgetrf_", "mydgetrf"), X("cgetrf_", "mycgetrf"), X("zgetrf_", "myzgetrf"), \
     X("sgetrs_", "mysgetrs"), X("dgetrs_", "mydgetrs"), X("cgetrs_", "mycgetrs"), X("zgetrs_", "myzgetrs"), \
     X("sgesv_",  "mysgesv"),  X("dgesv_",  "mydgesv"),  X("cgesv_",  "mycgesv"),  X("zgesv_",  "myzgesv"),  \
@@ -155,13 +95,11 @@ enum findex{
 
     // Add more elements as needed
 
-/* ILP64 BLAS entry points probed dynamically in main-dbi.c (NVPL LAPACK >= 0.4.0 uses *_internal_64_).
- * Shims live in blas/NVIDIA/ilp64_shims.c and narrow the integers to the LP64 wrappers. */
+/* ILP64 BLAS entry points with the de-facto `64_` suffix convention (OpenBLAS SYMBOLSUFFIX=64_,
+ * NVPL public _64 API, numpy/scipy). Probed at init in main-dbi.c; shims in blas/NVIDIA/ilp64_shims.c
+ * narrow the integers to the LP64 wrappers. ILP64 libraries that keep LP64 names (MKL ilp64, ArmPL
+ * ilp64, reference BLAS built with -i8) cannot be detected by name: set SCILIB_ILP64=1 for those. */
 #define INIT_F64ARRAY \
-    X("sgemm_internal_64_", "mysgemm64"), X("dgemm_internal_64_", "mydgemm64"), \
-    X("cgemm_internal_64_", "mycgemm64"), X("zgemm_internal_64_", "myzgemm64"), \
-    X("strsm_internal_64_", "mystrsm64"), X("dtrsm_internal_64_", "mydtrsm64"), \
-    X("ctrsm_internal_64_", "myctrsm64"), X("ztrsm_internal_64_", "myztrsm64"), \
     X("sgemm_64_", "mysgemm64"), X("dgemm_64_", "mydgemm64"), \
     X("cgemm_64_", "mycgemm64"), X("zgemm_64_", "myzgemm64"), \
     X("strsm_64_", "mystrsm64"), X("dtrsm_64_", "mydtrsm64"), \

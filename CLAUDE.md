@@ -177,8 +177,11 @@ slower with NVHPC 26.1/26.9 under BLAS-only hooks. The branch adds:
   `?trsm`/`?gemm` wrappers. cuSolver `Xgetrf` (`SCILIB_GETRF_MODE=0`) is 8 ms standalone but
   latency-bound and ~1 s slower on MuST with 28 ranks sharing the GPU. Result: 22.5-22.9 s on
   NVPL 25.3/26.1/26.9 alike (was 23.1/27.7/32.1 s with BLAS-only hooks).
-- `blas/NVIDIA/ilp64_shims.c` + `INIT_F64ARRAY` in `freplace.h`: `?gemm_internal_64_` /
-  `?trsm_internal_64_` (and public `_64_`) are probed at init and routed through int-narrowing shims.
+- Hook table holds **public names only** (30 BLAS + 28 LAPACK); the NVPL-private `*_internal_*`
+  entries are gone. `SCILIB_ILP64=1` routes the public names to int-narrowing shims for same-name
+  ILP64 libraries (MKL/ArmPL ilp64, -i8), `SCILIB_ILP64=2` additionally hooks the `64_`-suffix names
+  (`blas/NVIDIA/ilp64_shims.c`, `INIT_F64ARRAY`). Off by default on purpose (see PLAN round 3).
+- Makefile has header dependencies now; always rebuild everything after touching `freplace.h`.
 - `freplace.h` now has an include guard; `test_lu.c` is a residual check for the new wrappers.
 
 Validate with the usual quick-test; `quick-test/exe_nvpl.sh` honours `NVPL_LIB=<dir>` to swap the

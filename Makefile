@@ -81,6 +81,10 @@ $(TARGET2): $(OBJ2)
 	$(CC) -o $@ -shared  $^  ${LD_FLAGS} ${CFLAGS} $(LIBS)
 	chmod go+rx $(TARGET2)
 
+# every object embeds the hook table / enum from freplace.h: rebuild all of them when headers change
+HDRS = freplace.h global.h init.h nvidia.h utils/utils.h blas/$(GPUARCH)/myblas.h lapack/$(GPUARCH)/mylapack.h
+$(OBJ1) $(OBJ2): $(HDRS)
+
 %-dbi.o: %.c
 	$(CC) $(CFLAGS1) -c $< -o $@
 

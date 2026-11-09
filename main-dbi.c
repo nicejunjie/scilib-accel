@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 
 #include "utils.h"
@@ -57,11 +58,19 @@ void scilib_elf_init(){
   gum_init_embedded ();
   interceptor = gum_interceptor_obtain ();
   
+  /* SCILIB_ILP64=1: the application's BLAS uses 64-bit integers under the LP64 names (MKL ilp64,
+   * ArmPL ilp64, -i8 builds). Route each public name to its 64-bit shim when one exists, and leave
+   * routines without a shim alone rather than misreading their arguments. */
+  const char *ilp64_env = getenv("SCILIB_ILP64");
+  int scilib_ilp64 = ilp64_env ? atoi(ilp64_env) : 0;   /* 0 LP64 (default), 1 same-name ILP64, 2 `64_` suffix */
+
   gum_interceptor_begin_transaction (interceptor);
   for( int i=0; i< scilib_fsize; i++) {
      if( !scilib_offload_func || in_str(scilib_farray[i].f0, scilib_offload_func)) {
+         char f1[32]; snprintf(f1, sizeof f1, "%s%s", scilib_farray[i].f1, scilib_ilp64 == 1 ? "64" : "");
          hook_address[i] = gum_find_function(scilib_farray[i].f0);
-         gpointer newf = gum_find_function(scilib_farray[i].f1);
+         gpointer newf = gum_find_function(f1);
+         if (scilib_ilp64 == 1 && !newf) { hook_address[i] = NULL; continue; }
          if (hook_address[i] && newf) {
    //        g_print ("%s address = %p\n", scilib_farray[i].f0, hook_address[i]);
    //        g_print ("%s address = %p\n", scilib_farray[i].f1, newf);
@@ -74,10 +83,14 @@ void scilib_elf_init(){
         hook_address[i] = NULL;
   }
 
+  /* SCILIB_ILP64=2: also hook the `64_`-suffixed ILP64 names (OpenBLAS SYMBOLSUFFIX=64_, NVPL _64 API).
+   * Off by default: NVPL's LP64 LAPACK routes its own panel work through these, and intercepting that
+   * turns CPU panels into many small GPU calls (+1.4 s on MuST with NVPL 26.9). */
   hook64_address = malloc(scilib_f64size * sizeof(gpointer));
   int n64 = 0;
   for( int i=0; i< scilib_f64size; i++) {
      hook64_address[i] = NULL;
+     if( scilib_ilp64 != 2) continue;
      if( scilib_offload_func && !in_str(scilib_f64array[i].f0, scilib_offload_func)) continue;
      gpointer target = gum_find_function(scilib_f64array[i].f0);
      gpointer newf = gum_find_function(scilib_f64array[i].f1);
