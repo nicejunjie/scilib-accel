@@ -161,3 +161,21 @@ Commits on `main` from this work (most recent first):
 - `b2aa6c5` Add HBM-aware malloc interposer; `SCILIB_MV` variant switch; misc cleanup; uniform debug prints across 30 BLAS wrappers; new `proxy/` benchmark.
 
 `quick-test/run2.sh` and `quick-test/exe.sh` are intentionally not in this repo — they live in the parent test harness and are managed locally.
+
+## Branch `lapack-hooks`: LAPACK-level interception (2026-11-08)
+
+Motivation and numbers are in `PLAN_LAPACK_HOOKS.md`. Short version: NVPL LAPACK changes how it
+blocks `zgetrf` and which (private) BLAS symbols it calls between releases, which made MuST 20-40 %
+slower with NVHPC 26.1/26.9 under BLAS-only hooks. The branch adds:
+
+- `lapack/NVIDIA/{lu.c,chol.c,lapack_common.c,mylapack.h}`: `?getrf/?getrs/?gesv/?getri` and
+  `?potrf/?potrs/?posv` (s/d/c/z) on cuSolver's 64-bit `cusolverDnX*` API, same wrapper
+  conventions and `scilib_farray` timing slots as the BLAS wrappers. Offload gate: n (or min(m,n))
+  >= `SCILIB_MATRIX_OFFLOAD_SIZE`. Workspaces, pivots (int64 managed) and the getri identity
+  scratch are cached per process.
+- `blas/NVIDIA/ilp64_shims.c` + `INIT_F64ARRAY` in `freplace.h`: `?gemm_internal_64_` /
+  `?trsm_internal_64_` (and public `_64_`) are probed at init and routed through int-narrowing shims.
+- `freplace.h` now has an include guard; `test_lu.c` is a residual check for the new wrappers.
+
+Validate with the usual quick-test; `quick-test/exe_nvpl.sh` honours `NVPL_LIB=<dir>` to swap the
+NVPL version at run time.

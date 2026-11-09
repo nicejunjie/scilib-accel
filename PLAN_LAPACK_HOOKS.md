@@ -55,3 +55,26 @@ This would have caught both NVPL renames automatically.
 - `?trtri_` (no cuSolver equivalent; could be trsm against identity).
 - Eigensolvers (`?heevd_`, `?syevd_`), SVD, QR: different workspace semantics, do after LU/Cholesky proven.
 - Making `scilib-dl.so` cover the new hooks via dlsym (same wrapper code, `#ifndef DBI` symbol names).
+
+## Results (2026-11-08, branch `lapack-hooks`, commit f5dd3ca)
+
+Phase 1 and 2 implemented; Phase 3 run on c642-001 (GH200, MuST quick-test, 28 ranks x 2 threads, MPS on, 3 reps):
+
+| NVPL source | BLAS-only hooks (main) | LAPACK hooks (this branch) |
+|-------------|------------------------|----------------------------|
+| NVHPC 25.3  | 23.1 s                 | 24.2 s                     |
+| NVHPC 26.1  | 27.7 s                 | 24.3 s                     |
+| NVHPC 26.9  | 32.1 s                 | 24.2 s                     |
+
+- All three now identical within noise: the run no longer depends on the LAPACK version.
+- Core/semicore energies match gold.out to all printed digits; no NaNs; no shutdown aborts.
+- Per rank (NVPL 26.9): zgetrf 5.4 s, zgetrs 5.4 s, zgemm 8.6 s. MuST calls zgetrf on 1675/2233/2234
+  blocks (lda 6750) and zgetrs with nrhs up to 5075; zgetri/zpotrf are not used by MuST.
+- test_lu.c (n=3000): zgetrf 1.68 s -> 0.09 s, zgetri 3.44 s -> 0.008 s; residuals ~1e-15.
+- On NVPL 25.3 the LAPACK path is ~1 s slower than the tuned BLAS-only path. Likely causes to look at:
+  cuSolver Xgetrf per-call overhead under 28-way MPS contention, and getrs with large nrhs
+  (cuSolver does laswp + 2 trsm; the old path only saw the trsm). Try SCILIB_OFFLOAD_FUNC to
+  A/B getrf vs getrs, and consider routing getrs to cuBLAS trsm pairs directly.
+- Not done: dl build has the LAPACK wrappers (symbol names ?getrf_ etc.) but not the ILP64 shims;
+  ?trtri_, eigensolvers, QR/SVD; a true export-enumeration of *_internal* symbols (currently a
+  fixed probe list in INIT_F64ARRAY).
