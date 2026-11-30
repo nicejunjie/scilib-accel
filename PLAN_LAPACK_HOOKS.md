@@ -125,3 +125,32 @@ SCILIB_OFFLOAD_FUNC filter). test_lu.c residuals ~1e-15.
 Remaining limits of "works for all math libs": the ILP64 integer width must be declared via
 SCILIB_ILP64 (not detectable from symbol names); CBLAS entry points (`cblas_dgemm`) are not hooked;
 LAPACK routines without a driver hook (eigensolvers, QR, SVD, trtri) run on the CPU.
+
+## Round 4 (2026-11-30): one-step lookahead in the hybrid LU — implemented, NOT yet validated for speed
+
+`SCILIB_GETRF_MODE=2` (opt-in; default stays 1 until measured on a working S3 node):
+- GPU first updates only the next panel's columns (trsm+gemm on a dedicated stream), records an event;
+- the rest of the trailing update is launched asynchronously on the same stream;
+- the CPU waits on the event and factors the next panel while the GPU finishes stage B;
+- stream sync at the top of each iteration before the panel's left-column row swaps touch A21.
+cuBLAS is called directly (type-specific `cublas?trsm`/`cublas?gemm`) because the library's wrappers
+synchronise the device after every call. The handle's stream is restored on exit.
+
+Correctness: test_lu.c (n=3000) and PA=LU reconstruction checks for 1300x900, 900x1300, 1100x1100 with
+nb=300 all at ~1e-15 (run in S2 mode, see below). Standalone S2 n=2234: mode1 170 ms, mode2 155 ms.
+
+**Environment regression on Vista:** node c609-061 (rebooted 2026-11-11, kernel 5.14.0-687 el9_8,
+driver 615.71.09) no longer exposes GPU HBM as NUMA node 1 (0 kB, `EnableUserNUMAManagement: 0`,
+no `/proc/driver/nvidia/gpus/*/numa_status`). `move_pages` to node 1 fails and S3 exits; the HBM-malloc
+`mbind` is a no-op. S2 is not a usable proxy here (MuST 240 s, getrs 130 s/rank over C2C). Lookahead
+must be benchmarked on a node where `numactl -H` shows node 1 with memory.
+
+Validation recipe (on such a node, MPS on):
+```
+cd quick-test
+for m in 1 2; do for nb in 512 1024; do SCILIB_GETRF_MODE=$m SCILIB_LU_NB=$nb \
+  mpirun --mca coll ^hcoll -np 28 -map-by node:PE=2 -x SCILIB_GETRF_MODE -x SCILIB_LU_NB ./exe_nvpl.sh 2 >& log.la.$m.$nb; \
+  grep 'Job total including' o_n0000000_CoCrFeMnNi; mv o_n0000000_CoCrFeMnNi o.la.$m.$nb; done; done
+```
+Expect mode 2 to hide most of the ~2-3 s/rank CPU panel time and to favour the larger nb.
+If mode 2 wins, flip the default in `getrf_mode()` (lu.c) to 2.
