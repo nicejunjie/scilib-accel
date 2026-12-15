@@ -1,4 +1,13 @@
 #include "myblas.h"
+#include <stdlib.h>
+void scilib_zk_gemm_nn_mt(int,int,int,const double*,const void*,int,const void*,int,int,void*,int,int);
+int scilib_zk_available(void);
+#include <omp.h>
+/* SCILIB_SMALLK_THREADS: threads for the small kernel (default: omp_get_max_threads()). */
+static int smallk_threads(void){ static int v=-1; if(v<0){ const char*e=getenv("SCILIB_SMALLK_THREADS"); v=e?atoi(e):omp_get_max_threads(); if(v<1) v=1; } return v; }
+/* SCILIB_SMALLK_MAX: sub-threshold nn zgemm with beta in {0,1} and all dims <= this use a tuned
+ * Neoverse-V2 FCMLA kernel (smallk/zsmall_kernel.c) instead of the vendor BLAS (0 disables; default 64, max 64). */
+static int smallk_max(void){ static int v=-1; if(v<0){ const char*e=getenv("SCILIB_SMALLK_MAX"); v=e?atoi(e):64; if(v>64) v=64; } return v; }
 
 
 // cublasZgemm3m (3-mult complex GEMM, ~25% faster) vs cublasZgemm, chosen at
@@ -43,7 +52,13 @@ void _ZGEMM( const char* transa, const char* transb, const int* m, const int* n,
 
          if (!orig_f) orig_f = scilib_farray[fi].fptr;
          DEBUG1(t1 -= scilib_second());
-         orig_f(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
+         const double *al=(const double*)alpha,*be=(const double*)beta; int smx=smallk_max();
+         if (smx>0 && scilib_zk_available() && (transa[0]=='N'||transa[0]=='n') && (transb[0]=='N'||transb[0]=='n') &&
+             *m<=smx && *n<=smx && *k<=smx && *m>0 && *n>0 && *k>0 &&
+             be[1]==0.0 && (be[0]==0.0 || be[0]==1.0))
+             scilib_zk_gemm_nn_mt(*m,*n,*k,al,A,*lda,B,*ldb,be[0]==1.0,C,*ldc,smallk_threads());
+         else
+             orig_f(transa, transb, m, n, k, alpha, A, lda, B, ldb, beta, C, ldc);
          double ts;
          DEBUG1(ts = scilib_second());
          DEBUG1(t1 += ts);

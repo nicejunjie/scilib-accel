@@ -57,13 +57,19 @@ COMMON_SRCS = init.c nvidia.c $(UTIL_SRCS) $(BLAS_SRCS) $(LAPACK_SRCS)
 
 UTIL_CU_OBJ = $(UTIL_CU_SRCS:.cu=.o)
 
+# Tuned small-matrix CPU kernels (Neoverse V2). Built with gcc: its NEON/FCMLA codegen is what was tuned.
+SMALLK_CC ?= gcc
+SMALLK_OBJ = smallk/zsmall_kernel.o
+$(SMALLK_OBJ): smallk/zsmall_kernel.c
+	$(SMALLK_CC) -O3 -mcpu=neoverse-v2 -fopenmp -fPIC -c $< -o $@
+
 SRCS1 = main-dbi.c
 SRCS1ALL = $(COMMON_SRCS) $(SRCS1)
-OBJ1 = $(patsubst %.c,%-dbi.o,$(COMMON_SRCS)) $(SRCS1:.c=.o) $(UTIL_CU_OBJ)
+OBJ1 = $(patsubst %.c,%-dbi.o,$(COMMON_SRCS)) $(SRCS1:.c=.o) $(UTIL_CU_OBJ) $(SMALLK_OBJ)
 
 SRCS2 = main-dl.c
 SRCS2ALL = $(COMMON_SRCS) $(SRCS2)
-OBJ2 = $(patsubst %.c,%-dl.o,$(COMMON_SRCS))  $(SRCS2:.c=.o) $(UTIL_CU_OBJ)
+OBJ2 = $(patsubst %.c,%-dl.o,$(COMMON_SRCS))  $(SRCS2:.c=.o) $(UTIL_CU_OBJ) $(SMALLK_OBJ)
 
 
 
@@ -167,7 +173,7 @@ run2: test_dgemm.x $(TARGET2)
 
 .PHONY: clean
 clean:
-	rm -rf $(OBJ1) $(OBJ2) $(UTIL_CU_OBJ) $(FRIDA_DIR)
+	rm -rf $(OBJ1) $(OBJ2) $(UTIL_CU_OBJ) $(SMALLK_OBJ) $(FRIDA_DIR)
 
 .PHONY: veryclean
 veryclean:

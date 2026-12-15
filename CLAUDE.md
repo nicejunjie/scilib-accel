@@ -143,6 +143,8 @@ The proxy reproduces the **sign** of each variant change (prefetch → slower, H
 | `SCILIB_THPOFF` | turn off THP via prctl | `0` |
 | `SCILIB_HBM_NUMA` | target NUMA node for HBM | `1` |
 | `SCILIB_GEMM3M` | use `cublas[CZ]gemm3m` (3-mult complex GEMM, ~25% faster zgemm; last-ulp diff vs classic) for cgemm/zgemm | `0` (off) |
+| `SCILIB_SMALLK_MAX` | sub-threshold `zgemm` (nn, beta 0/1, all dims <= N) on the tuned FCMLA kernel in `smallk/` instead of the vendor BLAS; 0 = off, max 64 | `64` |
+| `SCILIB_SMALLK_THREADS` | OpenMP threads for that kernel (columns split across threads) | `omp_get_max_threads()` |
 
 ## Known caveats
 
