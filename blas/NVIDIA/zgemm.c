@@ -4,7 +4,11 @@ void scilib_zk_gemm_nn_mt(int,int,int,const double*,const void*,int,const void*,
 int scilib_zk_available(void);
 #include <omp.h>
 /* SCILIB_SMALLK_THREADS: threads for the small kernel (default: omp_get_max_threads()). */
-static int smallk_threads(void){ static int v=-1; if(v<0){ const char*e=getenv("SCILIB_SMALLK_THREADS"); v=e?atoi(e):omp_get_max_threads(); if(v<1) v=1; } return v; }
+/* SCILIB_SMALLK_THREADS: OpenMP team for the small kernel. Default min(omp_get_max_threads(), 16): on Grace,
+ * 25^3 is fastest at ~4 threads and 50^3/64^3 gain < 1 us per call past 16-18, while forking a 72-thread team
+ * makes 25^3 as slow as one thread. Setting the variable overrides the cap. */
+static int smallk_threads(void){ static int v=-1; if(v<0){ const char*e=getenv("SCILIB_SMALLK_THREADS");
+  if(e) v=atoi(e); else { v=omp_get_max_threads(); if(v>16) v=16; } if(v<1) v=1; } return v; }
 /* SCILIB_SMALLK_MAX: sub-threshold nn zgemm with beta in {0,1} and all dims <= this use a tuned
  * Neoverse-V2 FCMLA kernel (smallk/zsmall_kernel.c) instead of the vendor BLAS (0 disables; default 64, max 64). */
 static int smallk_max(void){ static int v=-1; if(v<0){ const char*e=getenv("SCILIB_SMALLK_MAX"); v=e?atoi(e):64; if(v>64) v=64; } return v; }
