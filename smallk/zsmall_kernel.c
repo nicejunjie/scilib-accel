@@ -173,13 +173,21 @@ void scilib_zk_gemm_nn(int M,int N,int K,const double*alpha,const void*Av,int ld
 /* 1 if the CPU has FCMA (Armv8.3 complex multiply-add); the caller falls back to vendor BLAS otherwise. */
 int scilib_zk_available(void){ static int v=-1; if(v<0) v=(getauxval(AT_HWCAP)&HWCAP_FCMA)?1:0; return v; }
 
-/* Split C's column pairs across nthr OpenMP threads; each runs the single-threaded kernel on its slice. */
+/* Split C's column pairs across OpenMP threads; each runs the single-threaded kernel on its slice.
+ * workers = min(nthr, column pairs, flops/32k): one thread per ~32k flops (~1 us on one core) so the
+ * fork/join is amortised; calls needing one worker run serially with no parallel region.
+ * The team size is always nthr (extra threads idle through the region): shrinking the team per call
+ * makes the runtime park/wake threads when small and large calls alternate, which cost MuST FeNi3
+ * 40 s (51 -> 89 s zgemm/rank at 18 threads). */
 void scilib_zk_gemm_nn_mt(int M,int N,int K,const double*alpha,const void*A,int lda,const void*B,int ldb,int b1,void*C,int ldc,int nthr){
-  int npair=(N+1)/2; if(nthr>npair) nthr=npair;
-  if(nthr<=1){ scilib_zk_gemm_nn(M,N,K,alpha,A,lda,B,ldb,b1,C,ldc); return; }
+  int npair=(N+1)/2, work=nthr<npair?nthr:npair;
+  int byflops=(int)(8.0*M*N*K/32768.0); if(byflops<1) byflops=1;
+  if(work>byflops) work=byflops;
+  if(work<=1){ scilib_zk_gemm_nn(M,N,K,alpha,A,lda,B,ldb,b1,C,ldc); return; }
   #pragma omp parallel num_threads(nthr)
-  { int t=omp_get_thread_num(), nt=omp_get_num_threads();
-    int p0=(int)((long)npair*t/nt), p1=(int)((long)npair*(t+1)/nt);
-    int j0=2*p0, j1=2*p1<N?2*p1:N;
-    if(j1>j0) scilib_zk_gemm_nn(M,j1-j0,K,alpha,A,lda,(const double*)B+2*(size_t)j0*ldb,ldb,b1,(double*)C+2*(size_t)j0*ldc,ldc); }
+  { int t=omp_get_thread_num();
+    if(t<work){
+      int p0=(int)((long)npair*t/work), p1=(int)((long)npair*(t+1)/work);
+      int j0=2*p0, j1=2*p1<N?2*p1:N;
+      if(j1>j0) scilib_zk_gemm_nn(M,j1-j0,K,alpha,A,lda,(const double*)B+2*(size_t)j0*ldb,ldb,b1,(double*)C+2*(size_t)j0*ldc,ldc); } }
 }
