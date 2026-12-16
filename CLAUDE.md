@@ -146,7 +146,9 @@ The proxy reproduces the **sign** of each variant change (prefetch → slower, H
 | `SCILIB_SMALLK_MAX` | sub-threshold `zgemm` (nn, beta 0/1, all dims <= N) on the tuned FCMLA kernel in `smallk/` instead of the vendor BLAS; 0 = off, max 64 | `64` |
 | `SCILIB_SMALLK_THREADS` | OpenMP team for that kernel (columns split across threads; workers per call sized by flops) | `min(omp_get_max_threads(), 16)` |
 | `SCILIB_LU_OFFLOAD_SIZE` | `?getrf` with min(m,n) below this stays on the CPU (from `bench/lu_crossover`) | `256` complex, `768` real |
-| `SCILIB_GETRF_MODE` | GPU LU path: 0 cuSolver, 1 hybrid (CPU panel + GPU update; better when many ranks already saturate the GPU), 2 hybrid + lookahead | `0` |
+| `SCILIB_GETRF_MODE` | force the GPU LU path: 0 cuSolver, 1 hybrid (CPU panel + GPU update), 2 hybrid + lookahead | unset = by benchmark rule below |
+| `SCILIB_GETRF_HYBRID_RANKS` | with this many MPI processes per GPU or more, `?getrf` below `SCILIB_GETRF_HYBRID_MAX` uses the hybrid LU | `24` |
+| `SCILIB_GETRF_HYBRID_MAX` | see above | `3072` |
 
 ## Known caveats
 
@@ -176,12 +178,11 @@ slower with NVHPC 26.1/26.9 under BLAS-only hooks. The branch adds:
   `?potrf/?potrs/?posv` (s/d/c/z) on cuSolver's 64-bit `cusolverDnX*` API, same wrapper
   conventions and `scilib_farray` timing slots as the BLAS wrappers. Offload gate: n (or min(m,n))
   >= `SCILIB_MATRIX_OFFLOAD_SIZE`. Workspaces, pivots (int64 managed) and the getri identity
-  scratch are cached per process. `?getrf` has its own gate and path, both from a standalone
-  CPU/GPU crossover benchmark (`bench/lu_crossover`, same idea as the gemm threshold):
-  `SCILIB_LU_OFFLOAD_SIZE` 256 (complex) / 768 (real), GPU path cuSolver (`SCILIB_GETRF_MODE=0`).
-  The hybrid LU (`SCILIB_GETRF_MODE=1`, block `SCILIB_LU_NB`=512) is slower as an LU but moves panel
-  work to the CPU; it wins when many ranks already saturate the GPU (MuST quick-test, 28 ranks:
-  20.0 s vs 21.5 s). MuST FeNi3 (4 ranks, n=8425-11233): 119.5 s with cuSolver vs 131 s hybrid.
+  scratch are cached per process. `?getrf` has its own gate and path, both from standalone benchmarks
+  (`bench/lu_crossover`, same idea as the gemm threshold): `SCILIB_LU_OFFLOAD_SIZE` 256 (complex) /
+  768 (real) from the CPU/GPU crossover; on the GPU, cuSolver unless >= 24 MPI processes share the
+  GPU and n < 3072, then the hybrid LU (from the getrf+getrs benchmark, nrhs = 2n: with 28 processes
+  cuSolver's GPU panels slow everyone's getrs). MuST: quick-test 19.7 s, FeNi3 117.4 s.
 - Hook table holds **public names only** (30 BLAS + 28 LAPACK); the NVPL-private `*_internal_*`
   entries are gone. `SCILIB_ILP64=1` routes the public names to int-narrowing shims for same-name
   ILP64 libraries (MKL/ArmPL ilp64, -i8), `SCILIB_ILP64=2` additionally hooks the `64_`-suffix names

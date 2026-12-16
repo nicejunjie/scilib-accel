@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include "mylapack.h"
+#include "utils.h"
 
 /* BLAS wrappers of this library (threshold + S3 migration + timing come for free) */
 #ifdef DBI
@@ -18,24 +19,41 @@ void BLAS_WRAP(P,gemm)(const char*, const char*, const int*, const int*, const i
         const void*, const void*, const int*, const void*, const int*, const void*, void*, const int*);
 DECL_BLAS(s) DECL_BLAS(d) DECL_BLAS(c) DECL_BLAS(z)
 
-/* ?getrf offload gate and GPU path, both from a standalone crossover benchmark (bench/lu_crossover:
- * vendor LAPACK on the CPU vs the GPU paths, n = 64..8192, 1/4/28 processes sharing one GH200, MPS on),
- * the same way SCILIB_MATRIX_OFFLOAD_SIZE was derived for gemm.
+/* ?getrf offload gate and GPU path, both from standalone benchmarks (bench/lu_crossover), the same
+ * way SCILIB_MATRIX_OFFLOAD_SIZE was derived for gemm. Measured on one GH200 with P processes sharing the
+ * GPU (72/P threads each, MPS on).
  *
- * SCILIB_LU_OFFLOAD_SIZE: min(m,n) below this stays on the CPU. Default per precision = where the GPU
- *   wins with 28 processes (the most contended case; fewer processes cross lower): complex 256
- *   (1/4/28 procs: 96/128/256), real 768 (256/384/768).
- * SCILIB_GETRF_MODE: GPU path. 0 (default) = cuSolver Xgetrf, fastest in the benchmark at every size
- *   and concurrency except real n=768-1024 with 28 processes. 1 = hybrid blocked LU (panel on CPU via
- *   the original LAPACK, trailing update on GPU via ?trsm/?gemm, block SCILIB_LU_NB): slower as an LU,
- *   but it moves panel work to the CPU, which pays off when other GPU work from many ranks already
- *   saturates the GPU (MuST quick-test, 28 ranks: 20.0 s vs 21.5 s with cuSolver). 2 = hybrid with
- *   one-step lookahead. */
-static int getrf_mode(void) { static int m = -1; if (m < 0) { const char *e = getenv("SCILIB_GETRF_MODE"); m = e ? atoi(e) : 0; } return m; }
+ * SCILIB_LU_OFFLOAD_SIZE: min(m,n) below this stays on the CPU. Default per precision = where ?getrf on
+ *   the GPU beats the CPU with 28 processes (fewer processes cross lower): complex 256 (1/4/28 procs:
+ *   96/128/256), real 768 (256/384/768).
+ * SCILIB_GETRF_MODE: GPU path; unset = chosen per call from the LU+solve benchmark (?getrf followed by
+ *   ?getrs; nrhs = 2n assumed, since ?getrf cannot know the later solve). cuSolver (0) is the faster pair
+ *   with 1-21 processes per GPU at every size. With 28 processes the hybrid (1: CPU panel, GPU trailing
+ *   update) wins below n = 3072 for z and d (nrhs n: 2048, 3n: 4096): cuSolver's latency-bound GPU
+ *   panels then slow every process's ?getrs (n=1536, nrhs 1.5n: 42 vs 4.8 ms). So: hybrid if processes
+ *   per GPU >= SCILIB_GETRF_HYBRID_RANKS (24, between the measured 21 and 28) and
+ *   min(m,n) < SCILIB_GETRF_HYBRID_MAX (3072); cuSolver otherwise. Processes per GPU = MPI processes on
+ *   the node (launcher env) / visible GPUs. 2 = hybrid with lookahead. */
+static int getrf_mode(void) { static int m = -2; if (m == -2) { const char *e = getenv("SCILIB_GETRF_MODE"); m = e ? atoi(e) : -1; } return m; }
+static int lu_env(const char *name, int dflt) { const char *e = getenv(name); return e ? atoi(e) : dflt; }
 static int lu_offload_size(char p) {
-    static int v = -2; if (v == -2) { const char *e = getenv("SCILIB_LU_OFFLOAD_SIZE"); v = e ? atoi(e) : -1; }
+    static int v = -2; if (v == -2) v = lu_env("SCILIB_LU_OFFLOAD_SIZE", -1);
     if (v >= 0) return v;
     return (p == 'c' || p == 'z') ? 256 : 768;
+}
+static int lu_ranks_per_gpu(void) {
+    static int r = 0;
+    if (!r) { int ng = 1; if (cudaGetDeviceCount(&ng) != cudaSuccess || ng < 1) ng = 1;
+              r = (get_MPI_local_size() + ng - 1) / ng; if (r < 1) r = 1; }
+    return r;
+}
+static int getrf_path(char p, int mn) {
+    int m = getrf_mode(); if (m >= 0) return m;
+    static int hr = -1, hmax = -2;
+    if (hr < 0) hr = lu_env("SCILIB_GETRF_HYBRID_RANKS", 24);
+    if (hmax == -2) hmax = lu_env("SCILIB_GETRF_HYBRID_MAX", -1);
+    int mx = hmax >= 0 ? hmax : 3072;
+    return (lu_ranks_per_gpu() >= hr && mn < mx) ? 1 : 0;
 }
 static int lu_nb(void)      { static int b = -1; if (b < 0) { const char *e = getenv("SCILIB_LU_NB");      b = e ? atoi(e) : 512; if (b < 16) b = 16; } return b; }
 /* mode 2 = hybrid with one-step lookahead: GPU first updates only the next panel's columns and
@@ -67,7 +85,7 @@ void LAPACK_WRAP(P,getrf)(const int *m, const int *n, void *A, const int *lda, i
     static void (*laswp)(const int*, void*, const int*, const int*, const int*, const int*, const int*) = NULL; \
     if (!laswp) laswp = dlsym(RTLD_DEFAULT, LAPACK_XSTR(P) "laswp_");                              \
     if (!orig_f) orig_f = scilib_farray[fi].fptr;                                                  \
-    int gmode = getrf_mode();                                                                \
+    int gmode = getrf_path(LAPACK_XSTR(P)[0], mn);                                                                \
     if (gmode == 2 && scilib_offload_mode != 1 && laswp && orig_f) {                        \
         /* ---- hybrid LU with one-step lookahead (see lu_stream comment) ---- */                   \
         scilib_lapack_in(A, sizeA, 1);                                                             \

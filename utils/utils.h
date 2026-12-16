@@ -30,6 +30,7 @@ void move_numa_pair(void *ptr1, size_t size1, void *ptr2, size_t size2, int targ
 
 int check_MPI();
 int get_MPI_local_rank();
+int get_MPI_local_size();
 
 void get_exe_path(char **path);
 void get_argv0(char **argv0);

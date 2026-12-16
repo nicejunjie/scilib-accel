@@ -202,3 +202,15 @@ Known trade-off (MuST quick-test, 28 ranks, n=1675-2234): cuSolver's LU is cheap
 for the hybrid incl. its GPU trsm/gemm), but the extra GPU load slows the 28 ranks' large zgetrs from
 3.5 to 6.0 s/rank, so the run takes 21.5 s vs 20.0 s. Use `SCILIB_GETRF_MODE=1` for such runs.
 getrs/gesv/getri still use `SCILIB_MATRIX_OFFLOAD_SIZE` (not benchmarked yet).
+
+## Round 7 (2026-12-15): GPU path from an LU+solve benchmark, aware of processes per GPU
+
+Round 6's cuSolver default made quick-test 21.0 s (was 20.0). Cause, reproduced without MuST
+(`bench/lu_crossover/lusolve.c`, ?getrf then ?getrs): with 28 processes per GPU, cuSolver's GPU panels
+slow every process's ?getrs (z n=1536, nrhs 1.5n: 42 ms vs 4.8 ms after a hybrid getrf). The faster pair:
+cuSolver at all n for 1/4/8/14/21 processes per GPU; with 28, hybrid below n = 2048/3072/4096 for nrhs =
+n/2n/3n (z; d at 2n also 3072). Default (user choice, nrhs = 2n): hybrid when processes per GPU >= 24
+and n < 3072, else cuSolver. Processes per GPU = launcher's local size (OMPI/MPICH/MVAPICH/PMI/Slurm
+env) / cudaGetDeviceCount. Also fixed missing <stdlib.h> in utils/utils-mpi.c (getenv was implicit).
+
+MuST, one GH200, NVPL 25.3, energies match: quick-test 19.74/19.68/19.68 s; FeNi3 117.4 s.

@@ -1,5 +1,6 @@
 
 #include <unistd.h>
+#include <stdlib.h>
 #include <stdio.h>
 
 
@@ -30,3 +31,14 @@ int get_MPI_local_rank() {
         return -1;
 }
 
+
+/* Number of MPI processes on this node (launcher environment); 1 when not under MPI or unknown. */
+int get_MPI_local_size() {
+    const char *v[] = { "OMPI_COMM_WORLD_LOCAL_SIZE", "MPI_LOCALNRANKS", "MV2_COMM_WORLD_LOCAL_SIZE",
+                        "PMI_LOCAL_SIZE", "SLURM_NTASKS_PER_NODE" };
+    for (int i = 0; i < (int)(sizeof v / sizeof v[0]); i++) {
+        const char *e = getenv(v[i]);
+        if (e && atoi(e) > 0) return atoi(e);
+    }
+    return 1;
+}
