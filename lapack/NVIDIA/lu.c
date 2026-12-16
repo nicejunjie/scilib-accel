@@ -18,20 +18,24 @@ void BLAS_WRAP(P,gemm)(const char*, const char*, const int*, const int*, const i
         const void*, const void*, const int*, const void*, const int*, const void*, void*, const int*);
 DECL_BLAS(s) DECL_BLAS(d) DECL_BLAS(c) DECL_BLAS(z)
 
-/* SCILIB_GETRF_MODE: 1 (default) = hybrid blocked LU: panel on CPU via the original LAPACK,
- *   trailing update on GPU via big ?trsm/?gemm (block size SCILIB_LU_NB, default 512);
- *   0 = cuSolver Xgetrf (fast standalone, but latency-bound and scales badly across many ranks). */
-static int getrf_mode(void) { static int m = -1; if (m < 0) { const char *e = getenv("SCILIB_GETRF_MODE"); m = e ? atoi(e) : 1; } return m; }
-/* SCILIB_GETRF_CUSOLVER_MIN: when SCILIB_GETRF_MODE is not set, ?getrf with min(m,n) >= this uses
- * cuSolver (mode 0) instead of the hybrid LU. Large LUs keep the GPU busy and lose most to the CPU
- * panel and row swaps (MuST FeNi3, n=8425-11233, 4 ranks/GPU: 130.6 -> 119.4 s); small ones from many
- * ranks sharing one GPU favour the hybrid (quick-test, n<=2234, 28 ranks: 20.0 vs 21.5 s). 0 = never. */
-static int getrf_mode_for(int mn) {
-    static int set = -1, big = -1;
-    if (set < 0) set = getenv("SCILIB_GETRF_MODE") != NULL;
-    if (big < 0) { const char *e = getenv("SCILIB_GETRF_CUSOLVER_MIN"); big = e ? atoi(e) : 4096; }
-    if (!set && big > 0 && mn >= big) return 0;
-    return getrf_mode();
+/* ?getrf offload gate and GPU path, both from a standalone crossover benchmark (bench/lu_crossover:
+ * vendor LAPACK on the CPU vs the GPU paths, n = 64..8192, 1/4/28 processes sharing one GH200, MPS on),
+ * the same way SCILIB_MATRIX_OFFLOAD_SIZE was derived for gemm.
+ *
+ * SCILIB_LU_OFFLOAD_SIZE: min(m,n) below this stays on the CPU. Default per precision = where the GPU
+ *   wins with 28 processes (the most contended case; fewer processes cross lower): complex 256
+ *   (1/4/28 procs: 96/128/256), real 768 (256/384/768).
+ * SCILIB_GETRF_MODE: GPU path. 0 (default) = cuSolver Xgetrf, fastest in the benchmark at every size
+ *   and concurrency except real n=768-1024 with 28 processes. 1 = hybrid blocked LU (panel on CPU via
+ *   the original LAPACK, trailing update on GPU via ?trsm/?gemm, block SCILIB_LU_NB): slower as an LU,
+ *   but it moves panel work to the CPU, which pays off when other GPU work from many ranks already
+ *   saturates the GPU (MuST quick-test, 28 ranks: 20.0 s vs 21.5 s with cuSolver). 2 = hybrid with
+ *   one-step lookahead. */
+static int getrf_mode(void) { static int m = -1; if (m < 0) { const char *e = getenv("SCILIB_GETRF_MODE"); m = e ? atoi(e) : 0; } return m; }
+static int lu_offload_size(char p) {
+    static int v = -2; if (v == -2) { const char *e = getenv("SCILIB_LU_OFFLOAD_SIZE"); v = e ? atoi(e) : -1; }
+    if (v >= 0) return v;
+    return (p == 'c' || p == 'z') ? 256 : 768;
 }
 static int lu_nb(void)      { static int b = -1; if (b < 0) { const char *e = getenv("SCILIB_LU_NB");      b = e ? atoi(e) : 512; if (b < 16) b = 16; } return b; }
 /* mode 2 = hybrid with one-step lookahead: GPU first updates only the next panel's columns and
@@ -49,7 +53,7 @@ void LAPACK_WRAP(P,getrf)(const int *m, const int *n, void *A, const int *lda, i
     double t0 = 0.0, t1 = 0.0;                                                                     \
     DEBUG1(t0 -= scilib_second());                                                                 \
     int mn = (*m < *n) ? *m : *n;                                                                  \
-    if (mn < scilib_matrix_offload_size) {                                                         \
+    if (mn < lu_offload_size(LAPACK_XSTR(P)[0])) {                                                \
         DEBUG3(fprintf(stderr, "cpu: " LAPACK_XSTR(P) "getrf args: m=%d, n=%d, lda=%d\n", *m, *n, *lda)); \
         if (!orig_f) orig_f = scilib_farray[fi].fptr;                                              \
         DEBUG1(t1 -= scilib_second());                                                             \
@@ -63,7 +67,7 @@ void LAPACK_WRAP(P,getrf)(const int *m, const int *n, void *A, const int *lda, i
     static void (*laswp)(const int*, void*, const int*, const int*, const int*, const int*, const int*) = NULL; \
     if (!laswp) laswp = dlsym(RTLD_DEFAULT, LAPACK_XSTR(P) "laswp_");                              \
     if (!orig_f) orig_f = scilib_farray[fi].fptr;                                                  \
-    int gmode = getrf_mode_for(mn);                                                                \
+    int gmode = getrf_mode();                                                                \
     if (gmode == 2 && scilib_offload_mode != 1 && laswp && orig_f) {                        \
         /* ---- hybrid LU with one-step lookahead (see lu_stream comment) ---- */                   \
         scilib_lapack_in(A, sizeA, 1);                                                             \

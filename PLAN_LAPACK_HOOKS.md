@@ -188,3 +188,17 @@ Per 11234 LU the hybrid spends ~2 s in the CPU panel (18 threads) and ~1.9 s in 
 (0.5 s from DDR). Copying panels to DDR and doing the swaps with cublas?swap did not help. quick-test
 keeps the hybrid (cuSolver there: 21.4-21.6 s vs 20.0 s), and the auto rule leaves it at 20.0-20.1 s.
 Experiment patches (not applied): panel copy, GPU swaps; kept outside the repo.
+
+## Round 6 (2026-12-15): ?getrf gate and path from a crossover benchmark (replaces the Round 5 rule)
+
+As for the gemm offload threshold, the LU defaults now come from an application-independent benchmark
+(`bench/lu_crossover`), not from MuST: CPU (NVPL) vs hybrid vs cuSolver, n = 64..8192, with 1, 4 and 28
+processes sharing one GH200 (72/P threads each, MPS). GPU starts to win at zgetrf 96/128/256 and
+dgetrf 256/384/768 (1/4/28 processes); cuSolver is the fastest GPU path except dgetrf n=768-1024 at 28
+processes. Defaults: `SCILIB_LU_OFFLOAD_SIZE` 256 complex / 768 real (most contended case), path cuSolver.
+The Round 5 `SCILIB_GETRF_CUSOLVER_MIN` rule is removed.
+
+Known trade-off (MuST quick-test, 28 ranks, n=1675-2234): cuSolver's LU is cheaper (5.4 s/rank vs ~9.5 s
+for the hybrid incl. its GPU trsm/gemm), but the extra GPU load slows the 28 ranks' large zgetrs from
+3.5 to 6.0 s/rank, so the run takes 21.5 s vs 20.0 s. Use `SCILIB_GETRF_MODE=1` for such runs.
+getrs/gesv/getri still use `SCILIB_MATRIX_OFFLOAD_SIZE` (not benchmarked yet).
