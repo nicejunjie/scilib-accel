@@ -154,3 +154,19 @@ for m in 1 2; do for nb in 512 1024; do SCILIB_GETRF_MODE=$m SCILIB_LU_NB=$nb \
 ```
 Expect mode 2 to hide most of the ~2-3 s/rank CPU panel time and to favour the larger nb.
 If mode 2 wins, flip the default in `getrf_mode()` (lu.c) to 2.
+
+**Result (2026-12-15, c642-072, HBM as NUMA node 1, MPS on, NVPL 25.3, branch customized-kernel ee5f803):**
+quick-test, 28 ranks x 2 threads, 3 runs each (warm-up included), all energies match gold:
+
+| mode / nb | wall (s)            | zgetrf per rank (s) |
+|-----------|---------------------|---------------------|
+| 1 / 512   | 20.11 19.97 20.28   | 6.25 6.18 6.19      |
+| 2 / 512   | 19.70 19.78 19.67   | 6.39 6.40 6.34      |
+| 1 / 1024  | 19.87 19.98 20.02   | 6.40 6.36 6.41      |
+| 2 / 1024  | 19.90 19.95 19.96   | 6.34 6.34 6.35      |
+
+Lookahead does not shorten LU here: zgetrf time per rank is the same or ~0.15 s longer. The wall-time
+edge of mode 2 / nb 512 (~0.3 s) is within run-to-run spread and does not come from zgetrf. With
+n=2234 there are only 4-5 panels, and 28 ranks share one GPU through MPS, so there is little
+idle GPU or CPU time for the overlap to recover. **Default stays mode 1, nb 512.** Worth re-testing
+only on cases with much larger LU and few ranks per GPU (e.g. FeNi3: n=11233/8425, 4 ranks).
