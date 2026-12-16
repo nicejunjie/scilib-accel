@@ -156,11 +156,15 @@ The proxy reproduces the **sign** of each variant change (prefetch → slower, H
 - OpenMPI+UCX requires `--mca coll ^hcoll` (already wired into `quick-test/run2.sh`).
 - THP on the test node is `never` — hugepage optimisations don't apply without a system-level change.
 - **HPC-X 2.50 (NVHPC 26.9) costs ~1.3 s on MuST quick-test** vs HPC-X 2.22.1 (NVHPC 25.3): 20.9-21.1 s
-  vs 19.6 s with the same NVHPC/NVPL 26.9 and scilib (CUDA 13.3 vs 13.1 libs: no difference). Two causes,
-  neither in scilib: UCC collectives, which 2.50 leaves on (2.22.1 sets `OMPI_MCA_coll_ucc_enable=0`),
-  ~0.5 s; and UCX 1.21's memory-event hooks (mmap/munmap interception), ~1 s.
-  `--mca coll_ucc_enable 0 -x UCX_MEM_EVENTS=no` gives 19.8 s; on one node `--mca pml ob1 --mca btl
-  self,vader --mca osc ^ucx` gives 19.7 s. `UCX_MEMTYPE_CACHE=n` and `UCX_TLS=self,sm` do not help.
+  vs 19.6 s with the same NVHPC/NVPL 26.9 and scilib (CUDA 13.3 vs 13.1 libs: no difference). Not scilib:
+  - UCX 1.21 memory-event hooks (mmap/munmap interception), ~1 s: `-x UCX_MEM_EVENTS=no` removes it
+    (on one node `--mca pml ob1 --mca btl self,vader --mca osc ^ucx` also works). `UCX_MEMTYPE_CACHE=n`
+    and `UCX_TLS=self,sm` do not help.
+  - UCC collectives, which 2.50 enables (2.22.1 sets `OMPI_MCA_coll_ucc_enable=0`): a fixed start-up cost
+    only, +0.1-0.2 s in `MPI_Init` and ~5 ms per communicator (MuST uses 6); SCF iterations are identical.
+    The collectives themselves are faster with UCC (28 ranks: Allreduce of 560 doubles 3.5-5.7 us vs
+    ~45 us, Barrier 1.3-1.6 vs 2.3-2.8 us), so leave it on for long runs; quick-test with UCC on and
+    `UCX_MEM_EVENTS=no`: 19.8-20.1 s, UCC off: 19.7 s.
   `UCX_MEM_EVENTS=no` disables UCX's registration cache, so check inter-node bandwidth before using it
   across nodes. 26.9's default mpirun is Open MPI 5 (rejects `-map-by node:PE=N`); use
   `hpcx-2.50/ompi4` (set `OPAL_PREFIX`, `PATH`, `LD_LIBRARY_PATH`) for binaries built with Open MPI 4.
