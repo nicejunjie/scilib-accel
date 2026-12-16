@@ -170,3 +170,21 @@ edge of mode 2 / nb 512 (~0.3 s) is within run-to-run spread and does not come f
 n=2234 there are only 4-5 panels, and 28 ranks share one GPU through MPS, so there is little
 idle GPU or CPU time for the overlap to recover. **Default stays mode 1, nb 512.** Worth re-testing
 only on cases with much larger LU and few ranks per GPU (e.g. FeNi3: n=11233/8425, 4 ranks).
+
+## Round 5 (2026-12-15): large LUs go to cuSolver by default
+
+FeNi3 (4 ranks x 18 threads, n=11233/8425, lda=33750, one GH200, S3, NVPL 25.3), one run each unless noted:
+
+| ?getrf path                                 | wall (s)        | zgetrf/rank (s) |
+|---------------------------------------------|-----------------|-----------------|
+| hybrid, nb 512 (old default)                | 131.3, 130.6    | 50-51           |
+| hybrid + lookahead (mode 2), nb 512 / 1024  | 129.9 / 128.5   | 51 / 54         |
+| hybrid, panel copied to DDR, nb 512 / 256   | 130.0 / 133.0   | 55 / 47         |
+| hybrid, row swaps on GPU (cublas?swap)      | 130.4           | 56              |
+| cuSolver (mode 0)                           | 119.6, 119.4    | 31-39           |
+| new default (auto: cuSolver for n >= 4096)  | 119.7           | 38              |
+
+Per 11234 LU the hybrid spends ~2 s in the CPU panel (18 threads) and ~1.9 s in CPU row swaps from HBM
+(0.5 s from DDR). Copying panels to DDR and doing the swaps with cublas?swap did not help. quick-test
+keeps the hybrid (cuSolver there: 21.4-21.6 s vs 20.0 s), and the auto rule leaves it at 20.0-20.1 s.
+Experiment patches (not applied): panel copy, GPU swaps; kept outside the repo.

@@ -22,6 +22,17 @@ DECL_BLAS(s) DECL_BLAS(d) DECL_BLAS(c) DECL_BLAS(z)
  *   trailing update on GPU via big ?trsm/?gemm (block size SCILIB_LU_NB, default 512);
  *   0 = cuSolver Xgetrf (fast standalone, but latency-bound and scales badly across many ranks). */
 static int getrf_mode(void) { static int m = -1; if (m < 0) { const char *e = getenv("SCILIB_GETRF_MODE"); m = e ? atoi(e) : 1; } return m; }
+/* SCILIB_GETRF_CUSOLVER_MIN: when SCILIB_GETRF_MODE is not set, ?getrf with min(m,n) >= this uses
+ * cuSolver (mode 0) instead of the hybrid LU. Large LUs keep the GPU busy and lose most to the CPU
+ * panel and row swaps (MuST FeNi3, n=8425-11233, 4 ranks/GPU: 130.6 -> 119.4 s); small ones from many
+ * ranks sharing one GPU favour the hybrid (quick-test, n<=2234, 28 ranks: 20.0 vs 21.5 s). 0 = never. */
+static int getrf_mode_for(int mn) {
+    static int set = -1, big = -1;
+    if (set < 0) set = getenv("SCILIB_GETRF_MODE") != NULL;
+    if (big < 0) { const char *e = getenv("SCILIB_GETRF_CUSOLVER_MIN"); big = e ? atoi(e) : 4096; }
+    if (!set && big > 0 && mn >= big) return 0;
+    return getrf_mode();
+}
 static int lu_nb(void)      { static int b = -1; if (b < 0) { const char *e = getenv("SCILIB_LU_NB");      b = e ? atoi(e) : 512; if (b < 16) b = 16; } return b; }
 /* mode 2 = hybrid with one-step lookahead: GPU first updates only the next panel's columns and
  * signals an event; the CPU factors that panel while the GPU finishes the rest of the trailing
@@ -52,7 +63,8 @@ void LAPACK_WRAP(P,getrf)(const int *m, const int *n, void *A, const int *lda, i
     static void (*laswp)(const int*, void*, const int*, const int*, const int*, const int*, const int*) = NULL; \
     if (!laswp) laswp = dlsym(RTLD_DEFAULT, LAPACK_XSTR(P) "laswp_");                              \
     if (!orig_f) orig_f = scilib_farray[fi].fptr;                                                  \
-    if (getrf_mode() == 2 && scilib_offload_mode != 1 && laswp && orig_f) {                        \
+    int gmode = getrf_mode_for(mn);                                                                \
+    if (gmode == 2 && scilib_offload_mode != 1 && laswp && orig_f) {                        \
         /* ---- hybrid LU with one-step lookahead (see lu_stream comment) ---- */                   \
         scilib_lapack_in(A, sizeA, 1);                                                             \
         char one_b[16] = {0}, mone_b[16] = {0};                                                    \
@@ -117,7 +129,7 @@ void LAPACK_WRAP(P,getrf)(const int *m, const int *n, void *A, const int *lda, i
         DEBUG1(scilib_farray[fi].t0 += t0); DEBUG1(scilib_farray[fi].t1 += t1);                    \
         return;                                                                                    \
     }                                                                                              \
-    if (getrf_mode() == 1 && scilib_offload_mode != 1 && laswp && orig_f) {                        \
+    if (gmode == 1 && scilib_offload_mode != 1 && laswp && orig_f) {                        \
         /* ---- hybrid blocked right-looking LU (same structure as reference ?getrf) ---- */       \
         scilib_lapack_in(A, sizeA, 1);     /* S3: bring A to HBM once */                           \
         char one_b[16] = {0}, mone_b[16] = {0};                                                    \

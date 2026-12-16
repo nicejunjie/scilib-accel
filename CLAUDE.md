@@ -145,6 +145,7 @@ The proxy reproduces the **sign** of each variant change (prefetch → slower, H
 | `SCILIB_GEMM3M` | use `cublas[CZ]gemm3m` (3-mult complex GEMM, ~25% faster zgemm; last-ulp diff vs classic) for cgemm/zgemm | `0` (off) |
 | `SCILIB_SMALLK_MAX` | sub-threshold `zgemm` (nn, beta 0/1, all dims <= N) on the tuned FCMLA kernel in `smallk/` instead of the vendor BLAS; 0 = off, max 64 | `64` |
 | `SCILIB_SMALLK_THREADS` | OpenMP team for that kernel (columns split across threads; workers per call sized by flops) | `min(omp_get_max_threads(), 16)` |
+| `SCILIB_GETRF_CUSOLVER_MIN` | when `SCILIB_GETRF_MODE` is unset, `?getrf` with min(m,n) >= N uses cuSolver (mode 0) instead of the hybrid LU; 0 = never | `4096` |
 
 ## Known caveats
 
@@ -179,6 +180,9 @@ slower with NVHPC 26.1/26.9 under BLAS-only hooks. The branch adds:
   `?trsm`/`?gemm` wrappers. cuSolver `Xgetrf` (`SCILIB_GETRF_MODE=0`) is 8 ms standalone but
   latency-bound and ~1 s slower on MuST with 28 ranks sharing the GPU. Result: 22.5-22.9 s on
   NVPL 25.3/26.1/26.9 alike (was 23.1/27.7/32.1 s with BLAS-only hooks).
+  Large LUs flip the balance: with `SCILIB_GETRF_MODE` unset, min(m,n) >= `SCILIB_GETRF_CUSOLVER_MIN`
+  (4096) goes to cuSolver. MuST FeNi3 (n=8425-11233, 4 ranks): 130.6 -> 119.4-119.7 s; the hybrid
+  there loses ~2 s per LU to the CPU panel and ~1.9 s to CPU row swaps reading HBM.
 - Hook table holds **public names only** (30 BLAS + 28 LAPACK); the NVPL-private `*_internal_*`
   entries are gone. `SCILIB_ILP64=1` routes the public names to int-narrowing shims for same-name
   ILP64 libraries (MKL/ArmPL ilp64, -i8), `SCILIB_ILP64=2` additionally hooks the `64_`-suffix names
