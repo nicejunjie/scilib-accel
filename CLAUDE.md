@@ -145,6 +145,7 @@ The proxy reproduces the **sign** of each variant change (prefetch → slower, H
 | `SCILIB_GEMM3M` | use `cublas[CZ]gemm3m` (3-mult complex GEMM, ~25% faster zgemm; last-ulp diff vs classic) for cgemm/zgemm | `0` (off) |
 | `SCILIB_SMALLK_MAX` | sub-threshold `zgemm` (nn, beta 0/1, all dims <= N) on the tuned FCMLA kernel in `smallk/` instead of the vendor BLAS; 0 = off, max 64 | `64` |
 | `SCILIB_SMALLK_THREADS` | OpenMP team for that kernel (columns split across threads; workers per call sized by flops) | `min(omp_get_max_threads(), 16)` |
+| `SCILIB_SMALLK_POOL` | 1: that kernel hands column shares to its own spinning helper threads (~0.25 us) instead of an OpenMP fork/join (0.6-0.8 us); helpers sleep after 200 us without calls; 0 = OpenMP | `1` |
 | `SCILIB_LU_OFFLOAD_SIZE` | `?getrf` with min(m,n) below this stays on the CPU (from `bench/lu_crossover`) | `256` complex, `768` real |
 | `SCILIB_GETRF_MODE` | force the GPU LU path: 0 cuSolver, 1 hybrid (CPU panel + GPU update), 2 hybrid + lookahead | unset = by benchmark rule below |
 | `SCILIB_GETRF_HYBRID_RANKS` | with this many MPI processes per GPU or more, `?getrf` below `SCILIB_GETRF_HYBRID_MAX` uses the hybrid LU | `24` |
