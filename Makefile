@@ -60,8 +60,6 @@ UTIL_CU_OBJ = $(UTIL_CU_SRCS:.cu=.o)
 # Tuned small-matrix CPU kernels (Neoverse V2). Built with gcc: its NEON/FCMLA codegen is what was tuned.
 SMALLK_CC ?= gcc
 SMALLK_OBJ = smallk/zsmall_kernel.o
-$(SMALLK_OBJ): smallk/zsmall_kernel.c
-	$(SMALLK_CC) -O3 -mcpu=neoverse-v2 -fopenmp -fPIC -c $< -o $@
 
 SRCS1 = main-dbi.c
 SRCS1ALL = $(COMMON_SRCS) $(SRCS1)
@@ -73,6 +71,7 @@ OBJ2 = $(patsubst %.c,%-dl.o,$(COMMON_SRCS))  $(SRCS2:.c=.o) $(UTIL_CU_OBJ) $(SM
 
 
 
+# first target, so plain "make" builds everything
 all: dbi dl test_dgemm.x
 
 dbi: versions $(FRIDA_DIR) $(TARGET1)
@@ -96,6 +95,9 @@ $(OBJ1) $(OBJ2): $(HDRS)
 
 %-dl.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(SMALLK_OBJ): smallk/zsmall_kernel.c
+	$(SMALLK_CC) -O3 -mcpu=neoverse-v2 -fopenmp -fPIC -c $< -o $@
 
 %.o: %.cu
 	nvcc -O2 -c $< -o $@ -Xcompiler -fPIC
@@ -177,4 +179,4 @@ clean:
 
 .PHONY: veryclean
 veryclean:
-	rm -rf test_dgemm.x $(TARGET1) $(TARGET2) $(OBJ1) $(OBJ2) $(FRIDA_DIR)
+	rm -rf test_dgemm.x $(TARGET1) $(TARGET2) $(OBJ1) $(OBJ2) $(UTIL_CU_OBJ) $(SMALLK_OBJ) $(FRIDA_DIR)
